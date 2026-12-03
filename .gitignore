@@ -10,3 +10,4 @@ scratch/**
 **/!explorations/README.md
 .DS_Store
 databricks.local.yml
+.idea/
