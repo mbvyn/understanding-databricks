@@ -59,6 +59,16 @@ def rows_written_since(table: str, version: int) -> int:
     return int(total or 0)
 
 
+def merge_changes_since(table: str, version: int) -> dict[str, int]:
+    """Rows inserted and updated by every MERGE after `version`, from the Delta history."""
+    totals = (_history_since(table, version)
+              .where(F.col("operation") == "MERGE")
+              .select(_sum_metric("numTargetRowsInserted").alias("inserted"),
+                      _sum_metric("numTargetRowsUpdated").alias("updated"))
+              .first())
+    return {change: int(totals[change] or 0) for change in ("inserted", "updated")}
+
+
 def get_logger(name: str) -> logging.Logger:
     """Logger that writes to stdout, which is where serverless job output shows up."""
     logger = logging.getLogger(name)

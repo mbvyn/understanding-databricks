@@ -1,0 +1,22 @@
+# Silver layer, imperative style: one task per entity, all independent, so they run in parallel.
+
+resources:
+  jobs:
+    silver_transformation:
+      name: silver_transformation
+
+      tasks:
+        - task_key: silver_orders
+          python_wheel_task:
+            package_name: understanding_databricks
+            entry_point: silver
+            parameters: ["--catalog", "${var.catalog}", "--schema", "${var.schema}", "--entity", "orders"]
+          environment_key: default
+          max_retries: 1
+
+      environments:
+        - environment_key: default
+          spec:
+            environment_version: "5"
+            dependencies:
+              - ../dist/*.whl

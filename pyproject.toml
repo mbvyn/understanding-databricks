@@ -24,6 +24,7 @@ dev = [
 main = "understanding_databricks.main:main"
 generate = "understanding_databricks.generator:main"
 bronze = "understanding_databricks.bronze:main"
+silver = "understanding_databricks.silver:main"
 
 [build-system]
 requires = ["hatchling"]
