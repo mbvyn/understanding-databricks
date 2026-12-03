@@ -5,6 +5,7 @@ import logging
 import sys
 
 from databricks.sdk.runtime import dbutils, spark
+from pyspark.sql import functions as F
 
 PIPELINE_VOLUMES = ("landing", "checkpoints")
 
@@ -35,6 +36,27 @@ def list_batches(path: str) -> list[str]:
         return []
     names = (entry.name.rstrip("/") for entry in entries)
     return sorted(name for name in names if name.startswith("batch="))
+
+
+def latest_table_version(table: str) -> int:
+    """Latest Delta version of a table, or -1 if the table doesn't exist yet."""
+    if not spark.catalog.tableExists(table):
+        return -1
+    return spark.sql(f"DESCRIBE HISTORY {table} LIMIT 1").first()["version"]
+
+
+def _history_since(table: str, version: int):
+    return spark.sql(f"DESCRIBE HISTORY {table}").where(F.col("version") > version)
+
+
+def _sum_metric(metric: str):
+    return F.sum(F.coalesce(F.col("operationMetrics")[metric].cast("long"), F.lit(0)))
+
+
+def rows_written_since(table: str, version: int) -> int:
+    """Rows written by every commit after `version`, read from the table's own Delta history."""
+    total = _history_since(table, version).select(_sum_metric("numOutputRows")).first()[0]
+    return int(total or 0)
 
 
 def get_logger(name: str) -> logging.Logger:

@@ -23,7 +23,9 @@ from understanding_databricks.common import (
     build_argument_parser,
     ensure_volumes,
     get_logger,
+    latest_table_version,
     list_batches,
+    rows_written_since,
     volume_path,
 )
 
@@ -45,23 +47,6 @@ FILE_SOURCES = {
 }
 
 logger = get_logger("bronze")
-
-
-def latest_table_version(table: str) -> int:
-    """Latest Delta version of a table, or -1 if the table doesn't exist yet."""
-    if not spark.catalog.tableExists(table):
-        return -1
-    return spark.sql(f"DESCRIBE HISTORY {table} LIMIT 1").first()["version"]
-
-
-def rows_written_since(table: str, version: int) -> int:
-    """Rows written by every commit after `version`, read from the table's own Delta history."""
-    output_rows = F.coalesce(F.col("operationMetrics")["numOutputRows"].cast("long"), F.lit(0))
-    total = (spark.sql(f"DESCRIBE HISTORY {table}")
-             .where(F.col("version") > version)
-             .select(F.sum(output_rows))
-             .first()[0])
-    return int(total or 0)
 
 
 def ingest_files(catalog: str, schema: str, source_name: str) -> None:
