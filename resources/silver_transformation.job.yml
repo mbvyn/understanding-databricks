@@ -22,6 +22,38 @@ resources:
           environment_key: default
           max_retries: 1
 
+        - task_key: silver_payments
+          python_wheel_task:
+            package_name: understanding_databricks
+            entry_point: silver
+            parameters: ["--catalog", "${var.catalog}", "--schema", "${var.schema}", "--entity", "payments"]
+          environment_key: default
+          max_retries: 1
+
+        - task_key: silver_clicks
+          python_wheel_task:
+            package_name: understanding_databricks
+            entry_point: silver
+            parameters: ["--catalog", "${var.catalog}", "--schema", "${var.schema}", "--entity", "clicks"]
+          environment_key: default
+          max_retries: 1
+
+        - task_key: silver_products
+          python_wheel_task:
+            package_name: understanding_databricks
+            entry_point: silver
+            parameters: ["--catalog", "${var.catalog}", "--schema", "${var.schema}", "--entity", "products"]
+          environment_key: default
+          max_retries: 1
+
+        - task_key: silver_exchange_rates
+          python_wheel_task:
+            package_name: understanding_databricks
+            entry_point: silver
+            parameters: ["--catalog", "${var.catalog}", "--schema", "${var.schema}", "--entity", "exchange_rates"]
+          environment_key: default
+          max_retries: 1
+
       environments:
         - environment_key: default
           spec:
