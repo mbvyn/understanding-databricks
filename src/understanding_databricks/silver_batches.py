@@ -1,4 +1,4 @@
-"""Silver micro-batch logic for orders.
+"""Silver micro-batch logic for orders and customers.
 
 foreachBatch runs these functions in a separate Python worker, not in the job's own process.
 The worker imports this module to unpickle them, so it may only import pyspark: databricks.sdk.runtime
@@ -16,6 +16,7 @@ from pyspark.sql import functions as F
 MONEY = "DECIMAL(12,2)"
 ORDER_LINES_SCHEMA = f"ARRAY<STRUCT<product_id: BIGINT, quantity: INT, unit_price: {MONEY}>>"
 ADDRESS_SCHEMA = "STRUCT<country: STRING, city: STRING>"
+CUSTOMER_PROFILE = ["first_name", "last_name", "email", "country", "city", "signup_date"]
 
 
 def first_seen_per_key(records: DataFrame, key: str) -> DataFrame:
@@ -86,3 +87,55 @@ def orders_batch_writer(orders_table: str, lines_table: str, rejected_table: str
 
     return write_batch
 
+
+def summarize_customer_changes(change_events: DataFrame) -> DataFrame:
+    """One row per customer, built so the result doesn't depend on how events were split into batches.
+
+    The profile comes from the newest non-delete event, and a delete is sticky: once deleted, a
+    customer stays deleted even if the source later sends an update for them.
+    """
+    is_delete = F.col("operation") == "DELETE"
+    profile_change_ts = F.when(~is_delete, F.col("op_ts"))
+    return (change_events
+            .withColumn("customer_id", F.col("customer_id").cast("bigint"))
+            .withColumn("signup_date", F.to_date("signup_date"))
+            .withColumn("op_ts", F.to_timestamp("op_ts"))
+            .groupBy("customer_id")
+            .agg(F.max_by(F.struct(*CUSTOMER_PROFILE), profile_change_ts).alias("profile"),
+                 F.max(profile_change_ts).alias("profile_ts"),
+                 F.max(is_delete).alias("has_delete"),
+                 F.max("op_ts").alias("last_change")))
+
+
+def customers_batch_writer(customers_table: str) -> Callable[[DataFrame, int], None]:
+    """The foreachBatch function for customers: apply the batch's changes with one MERGE."""
+    profile_updates = ", ".join(f"{column} = incoming.profile.{column}" for column in CUSTOMER_PROFILE)
+    profile_columns = ", ".join(CUSTOMER_PROFILE)
+    profile_values = ", ".join(f"incoming.profile.{column}" for column in CUSTOMER_PROFILE)
+
+    def write_batch(change_events: DataFrame, batch_id: int) -> None:
+        summarize_customer_changes(change_events).createOrReplaceTempView("customer_changes")
+        change_events.sparkSession.sql(f"""
+            MERGE INTO {customers_table} AS existing
+            USING customer_changes AS incoming
+            ON existing.customer_id = incoming.customer_id
+            WHEN MATCHED AND incoming.profile_ts > coalesce(existing.profile_updated_at, TIMESTAMP '1970-01-01')
+            THEN UPDATE SET
+                {profile_updates},
+                profile_updated_at = incoming.profile_ts,
+                is_deleted = existing.is_deleted OR incoming.has_delete,
+                updated_at = greatest(existing.updated_at, incoming.last_change),
+                _processed_at = current_timestamp()
+            WHEN MATCHED AND incoming.has_delete AND NOT existing.is_deleted
+            THEN UPDATE SET
+                is_deleted = true,
+                updated_at = greatest(existing.updated_at, incoming.last_change),
+                _processed_at = current_timestamp()
+            WHEN NOT MATCHED THEN INSERT (
+                customer_id, {profile_columns}, profile_updated_at, is_deleted, updated_at, _processed_at)
+            VALUES (
+                incoming.customer_id, {profile_values}, incoming.profile_ts, incoming.has_delete,
+                incoming.last_change, current_timestamp())
+        """)
+
+    return write_batch

@@ -4,9 +4,10 @@ How each entity is written depends on one question: can the same record arrive t
 
     orders          yes, the shop re-sends some orders  -> deduplicate, insert-only MERGE
                     (valid orders, their order lines, and rejected orders with a reason)
+    customers       it's a change feed                  -> apply the changes with a MERGE
 
 Every Silver table is created up front with an explicit schema: Silver is a contract.
-The micro-batch logic for orders lives in silver_batches.py (see why there).
+The micro-batch logic for orders and customers lives in silver_batches.py (see why there).
 """
 
 from collections.abc import Callable
@@ -22,7 +23,7 @@ from understanding_databricks.common import (
     merge_changes_since,
     volume_path,
 )
-from understanding_databricks.silver_batches import MONEY, orders_batch_writer
+from understanding_databricks.silver_batches import MONEY, customers_batch_writer, orders_batch_writer
 
 SILVER_TABLES = {
     "silver_orders": f"""
@@ -35,6 +36,10 @@ SILVER_TABLES = {
     "silver_orders_rejected": """
         order_id STRING, reason STRING, raw_customer_id STRING, raw_items STRING,
         _source_file STRING, _processed_at TIMESTAMP""",
+    "silver_customers": """
+        customer_id BIGINT, first_name STRING, last_name STRING, email STRING, country STRING,
+        city STRING, signup_date DATE, profile_updated_at TIMESTAMP, is_deleted BOOLEAN,
+        updated_at TIMESTAMP, _processed_at TIMESTAMP""",
 }
 
 logger = get_logger("silver")
@@ -73,10 +78,22 @@ def build_orders(catalog: str, schema: str) -> None:
         logger.info("orders -> %s: %d new rows", name, merge_changes_since(table, versions_before[name])["inserted"])
 
 
+def build_customers(catalog: str, schema: str) -> None:
+    customers_table = f"{catalog}.{schema}.silver_customers"
+    version_before = latest_table_version(customers_table)
+
+    process_new_rows(catalog, schema, "bronze_customers_cdc", "silver_customers",
+                     customers_batch_writer(customers_table))
+    changes = merge_changes_since(customers_table, version_before)
+    logger.info("customers -> silver_customers: %d inserted, %d updated (including soft deletes)",
+                changes["inserted"], changes["updated"])
+
+
 # entity -> (build function, the Silver tables it owns). Each task creates only its own tables,
 # so parallel tasks never race to create the same one.
 ENTITIES = {
     "orders": (build_orders, ["silver_orders", "silver_order_lines", "silver_orders_rejected"]),
+    "customers": (build_customers, ["silver_customers"]),
 }
 
 
